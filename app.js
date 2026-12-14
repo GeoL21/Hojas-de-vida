@@ -12,7 +12,7 @@
 
 'use strict';
 
-const VERSION_APP = '1.4.1';
+const VERSION_APP = '1.5.0';
 const PREF = 'hojas-vida:';   // prefijo propio en el almacenamiento (paso 8 de la skill)
 
 const FORMATO = { codigo: 'FMT-004', version: '1', fecha: '25/03/2012' };
@@ -497,6 +497,7 @@ function pintar(arriba) {
   const interna = !!tope;
   let html;
   if (tope && tope.tipo === 'equipo') html = htmlEquipo(tope.id);
+  else if (tope && tope.tipo === 'mant') html = htmlMant(tope.id);
   else if (tope && tope.tipo === 'formEquipo') html = htmlFormEquipo();
   else if (tope && tope.tipo === 'formMant') html = htmlFormMant();
   else if (S.vista === 'mantenimientos') html = htmlMantenimientos();
@@ -645,6 +646,8 @@ function tablaPC(lista) {
 function detallePC() {
   const e = equipo(S.selPC);
   if (!e) return '';
+  const mSel = S.selMantPC && mantPorId(S.selMantPC);
+  if (mSel && equipoDeMant(mSel) === e) return detalleMantPC(mSel);
   const mm = [e.marca, e.modelo].filter(Boolean).join(' ');
   return '<div class="foto-eq det-cab"><span class="grande">' + (imgSegura(S.minis['EQ:' + e.id]) ? '<img src="' + S.minis['EQ:' + e.id] + '" alt="">' : ico(ICONO_TIPO[e.tipo] || 'precision_manufacturing', 'l')) + '</span>' +
     '<div class="det-nombre"><p class="det-titulo">' + esc(e.nombre) + '</p><p class="ayuda">' + esc([e.codigo, e.sede, mm].filter(Boolean).join(' · ')) + '</p>' + chipEstado(e.estado) + '</div>' +
@@ -722,11 +725,122 @@ function bloquesEquipo(e, compacto) {
 function filaMant(m, conEquipo) {
   const quien = m.quien === 'Proveedor' ? (m.empresa || 'Proveedor') + (m.nombreProv ? ' · ' + nombreBonito(m.nombreProv) : '') : nombresTec(m.tecnico);
   const icono = m.tipo === 'Preventivo' ? 'event_available' : m.tipo === 'Correctivo' ? 'handyman' : m.tipo === 'Inspección' ? 'search' : 'build';
-  return '<div class="fila"><span class="mini">' + ico(icono) + '</span><span class="txt"><span class="t">' +
+  return '<button type="button" class="fila toca" data-acc="verMant" data-id="' + esc(m.id) + '"><span class="mini">' + ico(icono) + '</span><span class="txt"><span class="t">' +
     esc((conEquipo ? m.equipo || m.codigo : m.tipo) + (conEquipo ? ' · ' + m.tipo : '')) + '</span><span class="st">' +
     esc(fFecha(m.fecha) + ' · ' + quien + (m.horometro !== '' && m.horometro != null ? ' · ' + num(m.horometro) + ' h' : '') + (m.componentes ? ' · ' + m.componentes : '') + ' · ' + m.descripcion) +
     (m.pendiente ? ' · <span class="pend">' + ico('cloud_off', 's') + 'por subir</span>' : '') + '</span></span>' +
-    (m.estadoFinal && m.estadoFinal !== 'Funcionando' ? '<span class="dato">' + esc(m.estadoFinal) + '</span>' : '') + '</div>';
+    (m.estadoFinal && m.estadoFinal !== 'Funcionando' ? '<span class="dato">' + esc(m.estadoFinal) + '</span>' : '') + ico('chevron_right', 'flecha') + '</button>';
+}
+
+/* ---------- Detalle de un mantenimiento: lo que se hizo, fotos, firmas e informe ---------- */
+function mantPorId(id) { return mantenimientos().filter(function(m) { return m.id === id; })[0]; }
+function equipoDeMant(m) { return equipos().filter(function(x) { return x.codigo === m.codigo || x.id === m.equipoId; })[0]; }
+function fotosMant(m) {
+  const n = Math.max((m.fotos || []).length, [1, 2, 3, 4].filter(function(i) { return S.minis['MT:' + m.id + ':' + i]; }).length);
+  const out = [];
+  for (let i = 1; i <= Math.min(4, n); i++) out.push({ i: i, mini: S.minis['MT:' + m.id + ':' + i], url: (m.fotos || [])[i - 1] || '' });
+  return out;
+}
+function cuerpoMant(m) {
+  const e = equipoDeMant(m);
+  let h = '<div class="mant-det">';
+  const planes = planesDeMant(m);
+  h += '<div class="grupo"><div class="fila" style="flex-direction:column;align-items:stretch;gap:6px;padding:14px 16px"><span class="etq-chica">Lo que se hizo</span>' +
+    '<p class="texto-largo">' + esc(m.descripcion || 'Sin descripción') + '</p>' +
+    (planes.length ? '<span class="cps">' + planes.map(function(n) { return '<span class="cp ok">' + ico('verified', '', true) + esc(n) + '</span>'; }).join('') + '</span>' : '') + '</div></div>';
+  const fotos = fotosMant(m);
+  if (fotos.length) {
+    h += '<h2 class="secc">Fotos de evidencia <small>toca para ampliar</small></h2><div class="evid-mt">' + fotos.map(function(f) {
+      return '<button type="button" class="foto-mt" data-acc="verFotoMt" data-id="' + esc(m.id) + '" data-i="' + f.i + '" aria-label="Ampliar foto ' + f.i + '">' +
+        (imgSegura(f.mini) ? '<img src="' + f.mini + '" alt="Foto ' + f.i + '">' : ico('photo_camera', 'l')) + '</button>';
+    }).join('') + '</div>';
+  }
+  const quien = m.quien === 'Proveedor' ? [m.empresa || 'Proveedor', m.nombreProv ? nombreBonito(m.nombreProv) : ''].filter(Boolean).join(' · ') : nombresTec(m.tecnico);
+  h += '<h2 class="secc">Datos</h2>' + grupoPares([
+    ['Equipo', e ? e.nombre + ' · ' + e.codigo : m.codigo],
+    ['Fecha', fFecha(m.fecha)],
+    ['Realizado por', quien],
+    ['N.º de orden o informe', m.orden],
+    ['Repuestos', m.repuestos],
+    ['Horómetro', m.horometro !== '' && m.horometro != null ? num(m.horometro) + ' h' : ''],
+    ['Componentes', m.componentes],
+    ['Lecturas', m.lecturas],
+    ['Cómo quedó', m.estadoFinal],
+    ['Recibe a satisfacción', m.recibe ? nombreBonito(m.recibe) : ''],
+    ['Registrado por', m.registroPor ? nombreBonito(m.registroPor) : '']
+  ].filter(function(x) { return x[1] !== '' && x[1] != null; }));
+  const fi = S.minis['FI:' + m.id], fr = S.minis['FR:' + m.id];
+  if (imgSegura(fi) || imgSegura(fr)) {
+    h += '<h2 class="secc">Firmas</h2><div class="firmas-mt">' +
+      (imgSegura(fi) ? '<div class="firma-mt"><img src="' + fi + '" alt="Firma de quien lo hizo"><span>Quien lo hizo</span></div>' : '') +
+      (imgSegura(fr) ? '<div class="firma-mt"><img src="' + fr + '" alt="Firma de quien recibe"><span>Quien recibe</span></div>' : '') + '</div>';
+  }
+  const inf = (m.informe || [])[0];
+  if (inf && /^https:\/\//.test(inf)) {
+    h += '<div class="grupo" style="margin-top:12px"><a class="fila toca" href="' + esc(inf) + '" target="_blank" rel="noopener"><span class="mini">' + ico('description') + '</span><span class="txt"><span class="t">Informe del proveedor</span><span class="st">Se abre en Drive</span></span>' + ico('chevron_right', 'flecha') + '</a></div>';
+  }
+  return h + '</div>';
+}
+function htmlMant(id) {
+  const m = mantPorId(id);
+  if (!m) return cabecera('Mantenimiento', '', { volver: true }) + '<div class="vacio"><b>No se encontró el mantenimiento</b></div>';
+  const e = equipoDeMant(m);
+  return cabecera(m.tipo, esc((e ? e.nombre : m.equipo || m.codigo) + ' · ' + fFecha(m.fecha)), { volver: true }) + cuerpoMant(m);
+}
+function detalleMantPC(m) {
+  const e = equipoDeMant(m);
+  return '<div class="det-mant-cab"><button type="button" class="btn sec" data-acc="cerrarMantPC">' + ico('arrow_back') + 'Volver al equipo</button>' +
+    '<p class="det-titulo">' + esc(m.tipo) + '</p><p class="ayuda">' + esc((e ? e.nombre : m.codigo) + ' · ' + fFecha(m.fecha)) + '</p></div>' + cuerpoMant(m);
+}
+/** Trae las fotos y firmas pequeñas que falten y vuelve a pintar. */
+async function cargarMinisMant(m) {
+  const e = equipoDeMant(m) || { id: '' };
+  const antes = JSON.stringify(fotosMant(m).map(function(f) { return !!f.mini; })) + !!S.minis['FI:' + m.id] + !!S.minis['FR:' + m.id];
+  await minisPara(e, [m]);
+  const despues = JSON.stringify(fotosMant(m).map(function(f) { return !!f.mini; })) + !!S.minis['FI:' + m.id] + !!S.minis['FR:' + m.id];
+  if (antes !== despues) pintar(false);
+}
+/** Visor de fotos a pantalla completa: intenta la foto original de Drive y, si no carga, usa la pequeña. */
+function idDrive(url) { const x = String(url || '').match(/[-\w]{25,}/); return x ? x[0] : ''; }
+function abrirVisor(id, i) {
+  const m = mantPorId(id);
+  if (!m) return;
+  const fotos = fotosMant(m);
+  let k = Math.max(0, fotos.findIndex(function(f) { return f.i === i; }));
+  const v = document.createElement('div');
+  v.className = 'visor';
+  v.setAttribute('role', 'dialog');
+  v.setAttribute('aria-label', 'Foto de evidencia');
+  const cerrar = function() { v.remove(); document.removeEventListener('keydown', teclas); };
+  const mostrar = function() {
+    const f = fotos[k];
+    const did = idDrive(f.url);
+    v.innerHTML = '<div class="visor-cab"><span>Foto ' + (k + 1) + ' de ' + fotos.length + '</span><span class="esp"></span>' +
+      (f.url ? '<a class="pastilla" href="' + esc(f.url) + '" target="_blank" rel="noopener">Abrir en Drive</a>' : '') +
+      '<button type="button" class="btn-ic" data-v="cerrar" aria-label="Cerrar">' + ico('close') + '</button></div>' +
+      '<div class="visor-foto"><img alt="Foto ' + (k + 1) + '"></div>' +
+      (fotos.length > 1 ? '<button type="button" class="btn-ic visor-ant" data-v="ant" aria-label="Foto anterior">' + ico('chevron_right') + '</button>' +
+        '<button type="button" class="btn-ic visor-sig" data-v="sig" aria-label="Foto siguiente">' + ico('chevron_right') + '</button>' : '');
+    const img = v.querySelector('img');
+    const pequeña = imgSegura(f.mini) ? f.mini : '';
+    if (did) {
+      img.onerror = function() { img.onerror = null; if (pequeña) img.src = pequeña; };
+      img.src = 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(did) + '&sz=w1600';
+    } else if (pequeña) img.src = pequeña;
+  };
+  const mover = function(d) { if (fotos.length > 1) { k = (k + d + fotos.length) % fotos.length; mostrar(); } };
+  const teclas = function(ev) { if (ev.key === 'Escape') cerrar(); else if (ev.key === 'ArrowLeft') mover(-1); else if (ev.key === 'ArrowRight') mover(1); };
+  v.addEventListener('click', function(ev) {
+    const b = ev.target.closest('[data-v]');
+    if (b) { if (b.dataset.v === 'cerrar') cerrar(); else mover(b.dataset.v === 'sig' ? 1 : -1); return; }
+    if (ev.target === v || ev.target.classList.contains('visor-foto')) cerrar();
+  });
+  let x0 = null;
+  v.addEventListener('touchstart', function(ev) { x0 = ev.touches[0].clientX; }, { passive: true });
+  v.addEventListener('touchend', function(ev) { if (x0 === null) return; const dx = ev.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 50) mover(dx < 0 ? 1 : -1); });
+  document.addEventListener('keydown', teclas);
+  document.body.appendChild(v);
+  mostrar();
 }
 
 /* ---------- Pantalla de un equipo (celular) ---------- */
@@ -1467,7 +1581,17 @@ function accion(a, b) {
     case 'ftipo': S.filtroTipo = b.dataset.v; pintar(false); break;
     case 'fmt': S.filtroMt = b.dataset.v; pintar(false); break;
     case 'equipo': abrir({ tipo: 'equipo', id: b.dataset.id }); break;
-    case 'selPC': S.selPC = b.dataset.id; pintar(false); break;
+    case 'selPC': S.selPC = b.dataset.id; S.selMantPC = ''; pintar(false); break;
+    case 'verMant': {
+      const m = mantPorId(b.dataset.id);
+      if (!m) break;
+      if (b.closest('.det')) { S.selMantPC = m.id; pintar(false); window.scrollTo(0, 0); const d = $('.det'); if (d) d.scrollTop = 0; }
+      else abrir({ tipo: 'mant', id: m.id });
+      cargarMinisMant(m);
+      break;
+    }
+    case 'cerrarMantPC': S.selMantPC = ''; pintar(false); window.scrollTo(0, 0); break;
+    case 'verFotoMt': abrirVisor(b.dataset.id, Number(b.dataset.i)); break;
     case 'nuevoEquipo': case 'nuevoEquipoPC': abrirFormEquipo(); break;
     case 'editarEquipo': abrirFormEquipo(b.dataset.id); break;
     case 'nuevoMant': abrirFormMant(b.dataset.id); break;

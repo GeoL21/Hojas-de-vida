@@ -113,6 +113,22 @@ button:active:not(:disabled),.toca:active{transform:scale(.97)}
 .planes{margin-top:10px}.planes .fila.par{align-items:flex-start;padding-top:10px;padding-bottom:10px}
 .planes .k b{font-weight:760}.planes small{display:block;font-size:13px;color:var(--gris);margin-top:2px}
 .planes .v{text-align:right}.planes .rojo-t .v{color:var(--rojo-t)}.planes .ambar-t .v{color:var(--ambar-t)}
+.etq-chica{font-size:14px;font-weight:660;color:var(--suave)}
+.texto-largo{margin:0;font-size:16px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.evid-mt{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.foto-mt{aspect-ratio:4/3;border:0;padding:0;border-radius:16px;background:var(--fila);display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:zoom-in;color:var(--gris)}
+.foto-mt img{width:100%;height:100%;object-fit:cover;display:block}
+.mant-det a.fila{text-decoration:none}.firmas-mt{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.firma-mt{background:#fff;border-radius:16px;padding:8px;display:flex;flex-direction:column;gap:4px}
+.firma-mt img{width:100%;height:80px;object-fit:contain}.firma-mt span{font-size:13px;color:var(--suave)}
+.det-mant-cab{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-bottom:8px}.det-mant-cab .btn{width:auto}
+.visor{position:fixed;inset:0;z-index:90;background:rgba(20,10,12,.92);display:flex;flex-direction:column;animation:visorEntra 200ms ease}@keyframes visorEntra{from{opacity:0}to{opacity:1}}
+.visor-cab{display:flex;align-items:center;gap:8px;padding:12px 14px;color:#fff;font-weight:660}.visor-cab .esp{flex:1}
+.visor-cab .btn-ic{color:#fff}.visor-cab .pastilla{background:#fff;color:var(--prin);text-decoration:none}
+.visor-foto{flex:1;display:flex;align-items:center;justify-content:center;padding:8px;min-height:0}
+.visor-foto img{max-width:100%;max-height:100%;object-fit:contain;border-radius:12px}
+.visor-ant,.visor-sig{position:absolute;top:50%;margin-top:-24px;background:rgba(255,255,255,.18);color:#fff}
+.visor-ant{left:10px;transform:scaleX(-1)}.visor-sig{right:10px}
 .pend{display:inline-flex;align-items:center;gap:3px;color:var(--ambar-t);font-weight:660}
 .par{display:flex;justify-content:space-between;gap:12px;min-height:56px;align-items:center}
 .par .k{color:var(--suave);font-size:15px;flex:none;max-width:48%}
