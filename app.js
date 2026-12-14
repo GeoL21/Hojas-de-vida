@@ -12,7 +12,7 @@
 
 'use strict';
 
-const VERSION_APP = '1.4.0';
+const VERSION_APP = '1.4.1';
 const PREF = 'hojas-vida:';   // prefijo propio en el almacenamiento (paso 8 de la skill)
 
 const FORMATO = { codigo: 'FMT-004', version: '1', fecha: '25/03/2012' };
@@ -553,7 +553,8 @@ function miniEquipo(e) {
 }
 
 function chipsPlanes(planes) {
-  return '<span class="cps">' + planes.map(function(pl) { return '<span class="cp ' + pl.clase + '">' + esc(pl.texto) + '</span>'; }).join('') + '</span>';
+  return '<span class="cps">' + planes.map(function(pl) { const ok = !pl.clase && pl.proximo;
+    return '<span class="cp ' + (ok ? 'ok' : pl.clase) + '">' + (ok ? ico('verified', '', true) : '') + esc(pl.texto) + '</span>'; }).join('') + '</span>';
 }
 
 function filaEquipo(e) {
@@ -679,7 +680,7 @@ function tarjetaPlanes(e, p) {
     const est = pl.clase === 'rojo' ? 'Atrasado' : !pl.proximo ? 'Sin registro' : pl.clase === 'ambar' ? 'Próximo' : 'Al día';
     return '<div class="fila par ' + pl.clase + '-t"><span class="k"><b>' + esc(pl.nombre) + '</b> · ' + esc(cadaPlan(pl)) +
       (pl.tareas ? '<small>' + esc(pl.tareas) + '</small>' : '') + (pl.ultimo ? '<small>Último ' + esc(fFecha(pl.ultimo)) + '</small>' : '') + '</span>' +
-      '<span class="v">' + esc(pl.proximo ? (pl.clase === 'rojo' ? 'Tocaba ' : '') + fFecha(pl.proximo) : '—') + '<small>' + est + '</small></span></div>';
+      '<span class="v">' + esc(pl.proximo ? (pl.clase === 'rojo' ? 'Tocaba ' : '') + fFecha(pl.proximo) : '—') + '<small' + (est === 'Al día' ? ' class="ok">' + ico('verified', '', true) : '>') + est + '</small></span></div>';
   }).join('') + '</div>';
   return h;
 }
