@@ -12,7 +12,7 @@
 
 'use strict';
 
-const VERSION_APP = '1.3.4';
+const VERSION_APP = '1.4.0';
 const PREF = 'hojas-vida:';   // prefijo propio en el almacenamiento (paso 8 de la skill)
 
 const FORMATO = { codigo: 'FMT-004', version: '1', fecha: '25/03/2012' };
@@ -295,6 +295,51 @@ function mantsDe(e) {
     .sort(function(a, b) { return (a.fecha + (a.registro || '')) < (b.fecha + (b.registro || '')) ? 1 : -1; });
 }
 
+/* ---------- Planes de preventivo (intermedio, tipo B, anual…) ----------
+ * Columna «Planes de mantenimiento» del equipo: una línea por plan, datos separados por " | ":
+ *   nombre | cada cuántas horas | cada cuántos meses | qué se hace
+ * Columna «Planes cubiertos» del mantenimiento: nombres separados por coma.
+ * Próximo = último mantenimiento que cubrió el plan + horas ÷ horas de uso por día (o + meses). */
+const DIAS_AVISO_PLAN = 30;
+function numero(t) { const n = Number(String(t == null ? '' : t).replace(',', '.')); return isFinite(n) && n > 0 ? n : 0; }
+function leerPlanes(texto, todos) {
+  return String(texto || '').split(/\n+/).map(function(l) { return l.trim(); }).filter(Boolean).map(function(l) {
+    const p = l.split('|').map(function(x) { return x.trim(); });
+    return { nombre: p[0] || '', horas: numero(p[1]) || '', meses: numero(p[2]) || '', tareas: p[3] || '' };
+  }).filter(function(pl) { return todos || (pl.nombre && (pl.horas || pl.meses)); });
+}
+function escribirPlanes(lista) {
+  return lista.filter(function(pl) { return limpiaComp(pl.nombre) && (numero(pl.horas) || numero(pl.meses)); }).map(function(pl) {
+    return [pl.nombre, numero(pl.horas) || '', numero(pl.meses) || '', pl.tareas].map(limpiaComp).join(' | ');
+  }).join('\n');
+}
+function planesDeMant(m) { return String(m.planes || '').split(',').map(function(x) { return x.trim(); }).filter(Boolean); }
+function sumarDias(iso, n) {
+  const p = String(iso).split('-').map(Number);
+  return new Date(Date.UTC(p[0], p[1] - 1, p[2] + n)).toISOString().slice(0, 10);
+}
+function cadaPlan(pl) { return pl.horas ? 'cada ' + num(pl.horas) + ' h' : 'cada ' + plural(pl.meses, 'mes', 'meses'); }
+/** Estado de cada plan del equipo (o null si el equipo no tiene planes). */
+function estadoPlanes(e) {
+  const planes = leerPlanes(e.planes);
+  if (!planes.length) return null;
+  const ms = mantsDe(e);
+  const hoy = hoyISO();
+  const hd = numero(e.horasDia) || 24;
+  return planes.map(function(pl) {
+    const ult = ms.filter(function(m) { return planesDeMant(m).some(function(n) { return normal(n) === normal(pl.nombre); }); })[0];
+    const o = { nombre: pl.nombre, horas: pl.horas, meses: pl.meses, tareas: pl.tareas, ultimo: ult ? ult.fecha : '', proximo: '', dias: null, clase: '', texto: '' };
+    const etq = pl.nombre + (pl.horas ? ' ' + num(pl.horas) + ' h' : '');
+    if (!ult) { o.clase = 'ambar'; o.texto = etq + ' · sin registro'; return o; }
+    o.proximo = pl.meses ? sumarMeses(ult.fecha, pl.meses) : sumarDias(ult.fecha, Math.round(pl.horas / hd));
+    o.dias = diasEntre(hoy, o.proximo);
+    if (o.dias < 0) { o.clase = 'rojo'; o.texto = etq + ' · atrasado ' + plural(-o.dias, 'día', 'días'); }
+    else if (o.dias <= DIAS_AVISO_PLAN) { o.clase = 'ambar'; o.texto = etq + ' · ' + (o.dias === 0 ? 'hoy' : 'en ' + plural(o.dias, 'día', 'días')); }
+    else o.texto = etq + ' · en ' + plural(o.dias, 'día', 'días');
+    return o;
+  });
+}
+
 /** Cómo va el preventivo de un equipo: clase de color, texto y fecha. */
 function preventivo(e) {
   const ms = mantsDe(e);
@@ -303,7 +348,16 @@ function preventivo(e) {
   const hoy = hoyISO();
   const out = { clase: '', texto: '', proximo: '', ultimo: ultimo ? ultimo.fecha : '', dias: null };
   if (e.estado === 'Dado de baja') { out.texto = 'Dado de baja'; out.clase = 'baja'; return out; }
-  if (e.periodicidad === 'Por horas de uso') {
+  const planes = estadoPlanes(e);
+  if (planes) {
+    // El plan más urgente manda el color y el texto; la lista completa va en out.planes
+    const peso = { rojo: 0, ambar: 1, '': 2 };
+    const urge = planes.slice().sort(function(a, b) {
+      return (peso[a.clase] - peso[b.clase]) || ((a.dias === null ? 1e9 : a.dias) - (b.dias === null ? 1e9 : b.dias));
+    })[0];
+    out.planes = planes;
+    out.clase = urge.clase; out.texto = urge.texto; out.proximo = urge.proximo; out.dias = urge.dias; out.plan = urge.nombre;
+  } else if (e.periodicidad === 'Por horas de uso') {
     const cada = Number(e.cadaHoras) || 0;
     const horas = ms.filter(function(m) { return m.horometro !== '' && m.horometro != null && !isNaN(Number(m.horometro)); });
     const actual = horas.length ? Number(horas[0].horometro) : null;
@@ -498,12 +552,17 @@ function miniEquipo(e) {
   return '<span class="mini">' + (imgSegura(m) ? '<img src="' + m + '" alt="">' : ico(ICONO_TIPO[e.tipo] || 'precision_manufacturing')) + '</span>';
 }
 
+function chipsPlanes(planes) {
+  return '<span class="cps">' + planes.map(function(pl) { return '<span class="cp ' + pl.clase + '">' + esc(pl.texto) + '</span>'; }).join('') + '</span>';
+}
+
 function filaEquipo(e) {
   const p = preventivo(e);
   const sub = [e.marca, e.modelo].filter(Boolean).join(' ') || e.ubicacion || e.tipo;
   return '<button type="button" class="fila toca ' + (p.clase === 'baja' ? '' : p.clase) + '" data-acc="equipo" data-id="' + esc(e.id) + '">' + miniEquipo(e) +
     '<span class="txt"><span class="t">' + esc(e.nombre) + '</span><span class="st">' +
-    (p.clase === 'rojo' || p.clase === 'ambar' ? esc(p.texto) : esc(sub) + ' · ' + esc(p.texto)) +
+    (p.planes ? (e.estado === 'Fuera de servicio' || e.estado === 'Con observaciones' ? esc(e.estado) + ' · ' : '') + chipsPlanes(p.planes)
+      : p.clase === 'rojo' || p.clase === 'ambar' ? esc(p.texto) : esc(sub) + ' · ' + esc(p.texto)) +
     (e.pendiente ? ' · <span class="pend">' + ico('cloud_off', 's') + 'por subir</span>' : '') + '</span></span>' +
     '<span class="dato">' + esc(e.codigo) + '</span></button>';
 }
@@ -577,7 +636,7 @@ function tablaPC(lista) {
       return '<tr class="' + (p.clase === 'baja' ? '' : p.clase) + (e.id === S.selPC ? ' sel' : '') + '" data-acc="selPC" data-id="' + esc(e.id) + '" tabindex="0">' +
         '<td style="width:56px">' + miniEquipo(e) + '</td><td><b>' + esc(e.nombre) + '</b><small>' + esc([e.marca, e.modelo].filter(Boolean).join(' ') || e.tipo) + '</small></td>' +
         '<td>' + esc(e.sede) + '<small>' + esc(e.ubicacion || '') + '</small></td>' +
-        '<td' + (p.clase === 'rojo' ? ' style="color:var(--rojo-t)"' : p.clase === 'ambar' ? ' style="color:var(--ambar-t)"' : '') + '>' + esc(p.texto) + '</td>' +
+        '<td' + (p.clase === 'rojo' ? ' style="color:var(--rojo-t)"' : p.clase === 'ambar' ? ' style="color:var(--ambar-t)"' : '') + '>' + (p.planes ? chipsPlanes(p.planes) : esc(p.texto)) + '</td>' +
         '<td><span class="dato">' + esc(e.codigo) + '</span>' + (e.pendiente ? '<small class="pend">por subir</small>' : '') + '</td></tr>';
     }).join('') + '</tbody></table>';
 }
@@ -602,11 +661,27 @@ function chipEstado(est) {
 function tarjetaPreventivo(e) {
   const p = preventivo(e);
   if (p.clase === 'baja') return '';
+  if (p.planes) return tarjetaPlanes(e, p);
   const prog = e.periodicidad === 'Por horas de uso' ? 'Cada ' + num(e.cadaHoras) + ' h de uso' : (e.periodicidad || 'Sin periodicidad');
   const grande = p.proximo ? fFecha(p.proximo) + (p.dias !== null ? ' · ' + (p.dias < 0 ? 'hace ' + plural(-p.dias, 'día', 'días') : p.dias === 0 ? 'hoy' : 'en ' + plural(p.dias, 'día', 'días')) : '') : p.texto;
   return '<div class="destacada ' + (p.clase === 'rojo' || p.clase === 'ambar' ? p.clase : '') + '"><div class="txt"><p class="k">' + (p.proximo ? 'Próximo preventivo' : 'Preventivo') + '</p>' +
     '<p class="g">' + esc(grande) + '</p><p class="k">' + esc(prog) + (p.ultimo ? ' · último ' + fFecha(p.ultimo) : '') + '</p></div>' +
     '<button type="button" class="redondo" data-acc="nuevoMant" data-id="' + esc(e.id) + '" aria-label="Registrar mantenimiento">' + ico('build') + '</button></div>';
+}
+
+function tarjetaPlanes(e, p) {
+  const grande = p.proximo ? fFecha(p.proximo) + ' · ' + (p.dias < 0 ? 'hace ' + plural(-p.dias, 'día', 'días') : p.dias === 0 ? 'hoy' : 'en ' + plural(p.dias, 'día', 'días')) : p.texto;
+  let h = '<div class="destacada ' + (p.clase === 'rojo' || p.clase === 'ambar' ? p.clase : '') + '"><div class="txt"><p class="k">' +
+    esc(p.clase === 'rojo' ? 'Preventivo atrasado · ' + p.plan : 'Próximo preventivo · ' + p.plan) + '</p><p class="g">' + esc(grande) + '</p>' +
+    '<p class="k">Horas de uso por día: ' + num(numero(e.horasDia) || 24) + '</p></div>' +
+    '<button type="button" class="redondo" data-acc="nuevoMant" data-id="' + esc(e.id) + '" aria-label="Registrar mantenimiento">' + ico('build') + '</button></div>';
+  h += '<div class="grupo planes">' + p.planes.map(function(pl) {
+    const est = pl.clase === 'rojo' ? 'Atrasado' : !pl.proximo ? 'Sin registro' : pl.clase === 'ambar' ? 'Próximo' : 'Al día';
+    return '<div class="fila par ' + pl.clase + '-t"><span class="k"><b>' + esc(pl.nombre) + '</b> · ' + esc(cadaPlan(pl)) +
+      (pl.tareas ? '<small>' + esc(pl.tareas) + '</small>' : '') + (pl.ultimo ? '<small>Último ' + esc(fFecha(pl.ultimo)) + '</small>' : '') + '</span>' +
+      '<span class="v">' + esc(pl.proximo ? (pl.clase === 'rojo' ? 'Tocaba ' : '') + fFecha(pl.proximo) : '—') + '<small>' + est + '</small></span></div>';
+  }).join('') + '</div>';
+  return h;
 }
 
 function grupoPares(pares) {
@@ -632,6 +707,8 @@ function bloquesEquipo(e, compacto) {
     comps.map(function(c, i) { return filaComp(c, i, e, false); }).join('') + '</div></div>';
   h += '<div class="bloq b-plan"><h2 class="secc">Plan de mantenimiento</h2>' + grupoPares([
     ['Periodicidad', e.periodicidad === 'Por horas de uso' ? 'Cada ' + num(e.cadaHoras) + ' h de uso' : e.periodicidad],
+    ['Planes', leerPlanes(e.planes).map(function(pl) { return pl.nombre + ' ' + cadaPlan(pl); }).join(' · ')],
+    ['Horas de uso por día', leerPlanes(e.planes).length ? num(numero(e.horasDia) || 24) : ''],
     ['Responsable', e.responsable === 'Proveedor' ? 'Proveedor · ' + (e.empresaMtto || '') : e.responsable],
     ['Manual del fabricante', e.manual], ['Recomendaciones', e.recomendaciones]]) + '</div>';
   const ms = mantsDe(e);
@@ -737,11 +814,12 @@ function abrirFormEquipo(id) {
     id: nuevoId('EQ'), codigo: '', nombre: '', tipo: '', sede: S.sede, ubicacion: '', marca: '', modelo: '', serie: '',
     estado: 'Funcionando', proveedor: '', instalacion: '', forma: '', garantia: '', invima: '', riesgo: '',
     potencia: '', voltaje: '', fases: '', corriente: '', caudal: '', presion: '', lubricacion: '', otros: '',
-    periodicidad: '', cadaHoras: '', responsable: '', empresaMtto: '', manual: '', recomendaciones: '', componentes: '', lecturas: ''
+    periodicidad: '', cadaHoras: '', responsable: '', empresaMtto: '', manual: '', recomendaciones: '', componentes: '', lecturas: '',
+    planes: '', horasDia: ''
   };
   delete base.pendiente;
   S.form = { tipo: 'equipo', nuevo: !e, d: base, foto: null, codigoTocado: !!e, sucio: false,
-    comps: leerComps(base.componentes), compAbierto: -1 };
+    comps: leerComps(base.componentes), compAbierto: -1, planes: leerPlanes(base.planes, true) };
   abrir({ tipo: 'formEquipo' });
 }
 
@@ -839,6 +917,25 @@ function fichasLecturas(d) {
     '<input class="entrada oculto" data-nuevo="lecturas" placeholder="Nombre y unidad, ej.: Flujo (L/min)" enterkeyhint="done" style="margin-top:8px">';
 }
 
+/** Planes por horas o meses (intermedio, tipo B, anual…) dentro del formulario del equipo. */
+function editorPlanes(F) {
+  const ent = function(pl, i, campo, etq, ph, modo) {
+    return '<div class="campo" style="margin-top:10px"><label class="etq">' + esc(etq) + '</label><input class="entrada" data-pl="' + campo + '" data-i="' + i + '" value="' + esc(pl[campo] || '') + '" placeholder="' + esc(ph) + '"' + (modo ? ' inputmode="' + modo + '"' : '') + ' autocomplete="off"></div>';
+  };
+  return '<div class="campo" id="c-planes"><span class="etq">Planes del preventivo<em>opcional · cada uno avisa por separado</em></span>' +
+    (F.planes.length ? '<div class="grupo">' + F.planes.map(function(pl, i) {
+      return '<div class="fila" style="flex-direction:column;align-items:stretch;padding:10px 16px 14px">' +
+        '<div style="display:flex;align-items:center;gap:8px"><b style="flex:1;font-size:16px;font-weight:660">' + esc(pl.nombre || 'Plan nuevo') + '</b>' +
+        '<button type="button" class="pastilla" data-acc="planQuitar" data-i="' + i + '">' + ico('close', 's') + 'Quitar</button></div>' +
+        ent(pl, i, 'nombre', 'Nombre', 'Intermedio') +
+        '<div class="dos-col">' + ent(pl, i, 'horas', 'Cada (horas)', '3000', 'decimal') + ent(pl, i, 'meses', 'o cada (meses)', '12', 'numeric') + '</div>' +
+        ent(pl, i, 'tareas', 'Qué se hace', 'Filtro de aire, filtro de aceite, correa') + '</div>';
+    }).join('') + '</div>' : '') +
+    '<button type="button" class="btn sec" data-acc="planAgregar" style="margin-top:10px">' + ico('add') + 'Agregar plan</button>' +
+    (F.planes.length ? campoTexto('horasDia', 'Horas de uso por día', F.d.horasDia, { modo: 'decimal', ph: '24', nota: 'para pasar horas a fechas' }) : '') +
+    '</div>';
+}
+
 function htmlFormEquipo() {
   const F = S.form, d = F.d;
   if (!F.codigoTocado && d.tipo) d.codigo = proponerCodigo(d.tipo, d.id);
@@ -892,6 +989,7 @@ function htmlFormEquipo() {
   h += '<div><h2 class="secc">Plan de mantenimiento ' + listo(!!okPlan) + '</h2><div class="tarjeta">' +
     '<div class="campo" id="c-periodicidad"><span class="etq">Periodicidad del preventivo<em>la define administración; se puede cambiar</em></span>' + fichas('periodicidad', PERIODOS, d.periodicidad) + '</div>' +
     (d.periodicidad === 'Por horas de uso' ? campoTexto('cadaHoras', 'Cada cuántas horas', d.cadaHoras, { modo: 'decimal', ph: '2000' }) : '') +
+    editorPlanes(F) +
     '<div class="campo" id="c-responsable"><span class="etq">¿Quién hace el mantenimiento?</span>' + fichas('responsable', ['Técnicos de la clínica', 'Proveedor'], d.responsable) + '</div>' +
     (d.responsable === 'Proveedor' ? '<div class="campo" id="c-empresaMtto"><span class="etq">Empresa</span>' + selector('empresaMtto', S.cfg.empresas, d.empresaMtto, 'Agregar empresa') + '</div>' : '') +
     '<div class="campo" id="c-manual"><span class="etq">Manual del fabricante</span>' + fichas('manual', ['Sí', 'No'], d.manual) + '</div>' +
@@ -907,6 +1005,8 @@ async function guardarEquipo() {
   F.comps = F.comps.filter(function(c) { return String(c.nombre).trim(); });
   F.comps.forEach(function(c) { if (!String(c.codigo).trim()) c.codigo = proponerCodComp(d.codigo, c.nombre, F.comps); });
   d.componentes = escribirComps(F.comps);
+  d.planes = escribirPlanes(F.planes);
+  d.horasDia = d.planes ? (numero(d.horasDia) || 24) : '';
   const faltan = faltaEquipo(d, F.foto);
   if (faltan.length) { avisoFalta(faltan[0][0], faltan[0][1]); return; }
   d.codigo = String(d.codigo || '').trim().toUpperCase() || proponerCodigo(d.tipo, d.id);
@@ -953,7 +1053,7 @@ function abrirFormMant(idEquipo) {
     tipo: 'mant', equipoId: e.id, fotos: [], informe: null, firmas: {}, sucio: false,
     d: { id: nuevoId('MT'), equipoId: e.id, codigo: e.codigo, equipo: e.nombre, sede: e.sede, fecha: hoyISO(), tipo: '', descripcion: '', repuestos: '',
       horometro: '', estadoFinal: '', quien: e.responsable === 'Proveedor' ? 'Proveedor' : '', tecnico: S.tecnico, empresa: e.responsable === 'Proveedor' ? (e.empresaMtto || '') : '',
-      nombreProv: '', orden: '', recibe: S.tecnico, componentes: '', lecturas: '' },
+      nombreProv: '', orden: '', recibe: S.tecnico, componentes: '', lecturas: '', planes: '' },
     lect: {}
   };
   abrir({ tipo: 'formMant' });
@@ -965,6 +1065,7 @@ function faltaMant(F) {
   if (!d.fecha) f.push(['la fecha', '#c-fecha']);
   if (!String(d.descripcion).trim()) f.push(['lo que se hizo', '#c-descripcion']);
   if (!d.estadoFinal) f.push(['cómo quedó el equipo', '#c-estadoFinal']);
+  if (d.tipo === 'Preventivo' && leerPlanes((equipo(F.equipoId) || {}).planes).length && !planesDeMant(d).length) f.push(['qué planes cubre el preventivo', '#c-planes']);
   if (!d.quien) f.push(['quién hizo el mantenimiento', '#c-quien']);
   if (d.quien === 'Técnico de la clínica') {
     if (!d.tecnico) f.push(['el técnico', '#c-tecnico']);
@@ -980,6 +1081,17 @@ function faltaMant(F) {
   return f;
 }
 
+function fichasPlanesMant(e, d) {
+  const planes = leerPlanes(e.planes);
+  if (!planes.length || d.tipo !== 'Preventivo') return '';
+  const elegidos = planesDeMant(d);
+  return '<div class="campo" id="c-planes"><span class="etq">¿Qué planes cubre este mantenimiento?<em>cada plan marcado reinicia su fecha</em></span><div class="fichas">' +
+    planes.map(function(pl) {
+      const act = elegidos.indexOf(pl.nombre) >= 0;
+      return '<button type="button" class="ficha" data-acc="planMant" data-v="' + esc(pl.nombre) + '" aria-pressed="' + act + '">' + (act ? ico('check', 's') : '') + esc(pl.nombre) + '</button>';
+    }).join('') + '</div></div>';
+}
+
 function htmlFormMant() {
   const F = S.form, d = F.d;
   const e = equipo(F.equipoId) || {};
@@ -993,6 +1105,7 @@ function htmlFormMant() {
     campoTexto('descripcion', 'Descripción', d.descripcion, { largo: true, ph: 'Cambio de filtro de aire y aceite, revisión de correas, purga de condensado…' }) +
     campoTexto('repuestos', 'Repuestos', d.repuestos, { largo: true, ph: 'Filtro de aire 1622 0651 00 · 1 und', nota: 'opcional' }) +
     '<div class="campo" id="c-estadoFinal"><span class="etq">¿Cómo quedó el equipo?</span>' + fichas('estadoFinal', ESTADOS.slice(0, 3), d.estadoFinal) + '</div>' +
+    fichasPlanesMant(e, d) +
     '</div></div>';
   // Componentes intervenidos y lecturas del tablero (si el equipo los tiene)
   const comps = leerComps(e.componentes);
@@ -1052,6 +1165,7 @@ async function guardarMant() {
   const e = equipo(F.equipoId);
   d.codigo = e.codigo; d.equipo = e.nombre; d.sede = e.sede;
   d.descripcion = String(d.descripcion).trim();
+  if (d.tipo !== 'Preventivo') d.planes = '';
   d.horometro = String(d.horometro).trim() === '' ? '' : Number(String(d.horometro).replace(',', '.'));
   if (d.quien === 'Proveedor') d.tecnico = ''; else { d.empresa = ''; d.nombreProv = ''; d.orden = ''; d.recibe = ''; }
   // Lecturas en el orden en que se piden: "Horas SAM-C1: 2048 · Presión (psig): 79"
@@ -1247,6 +1361,11 @@ function enlazar() {
       if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (e) { /* nada */ } }
       return;
     }
+    if (t.dataset.pl && S.form && S.form.planes) {
+      const pl = S.form.planes[Number(t.dataset.i)];
+      if (pl) { pl[t.dataset.pl] = t.value; S.form.sucio = true; }
+      return;
+    }
     if (t.dataset.c && S.form && S.form.comps) {
       const c = S.form.comps[Number(t.dataset.i)];
       if (c) { c[t.dataset.c] = t.value; S.form.sucio = true; }
@@ -1377,6 +1496,24 @@ function accion(a, b) {
       if (F.firmas && (l[0] || '') !== antes) delete F.firmas.firma;
       F.sucio = true;
       pintarForm();
+      break;
+    }
+    case 'planAgregar': {
+      F.planes.push({ nombre: '', horas: '', meses: '', tareas: '' }); F.sucio = true; pintarForm();
+      const inp = $('[data-pl="nombre"][data-i="' + (F.planes.length - 1) + '"]');
+      if (inp) inp.focus();
+      break;
+    }
+    case 'planQuitar': {
+      const pl = F.planes[Number(b.dataset.i)];
+      if (pl && pl.nombre && !confirm('¿Quitar el plan «' + pl.nombre + '»?')) break;
+      F.planes.splice(Number(b.dataset.i), 1); F.sucio = true; pintarForm();
+      break;
+    }
+    case 'planMant': {
+      let l = planesDeMant(F.d);
+      l = l.indexOf(b.dataset.v) >= 0 ? l.filter(function(x) { return x !== b.dataset.v; }) : l.concat([b.dataset.v]);
+      F.d.planes = l.join(', '); F.sucio = true; pintarForm();
       break;
     }
     case 'compAgregar': {
@@ -1831,8 +1968,10 @@ async function construirPdf(e) {
     { e: 'Periodicidad del preventivo', v: e.periodicidad === 'Por horas de uso' ? 'Cada ' + num(e.cadaHoras) + ' h de uso' : e.periodicidad },
     { e: 'Responsable', v: e.responsable === 'Proveedor' ? 'Proveedor: ' + (e.empresaMtto || '') : e.responsable },
     { e: 'Último preventivo', v: fFechaPdf(p.ultimo) },
-    { e: 'Próximo preventivo', v: p.proximo ? fFechaPdf(p.proximo) : p.texto, tipo: p.proximo ? 'prox' : '' },
-    { e: 'Manual del fabricante', v: e.manual }], 3, y, String(e.recomendaciones || '').trim());
+    { e: 'Próximo preventivo', v: p.proximo ? fFechaPdf(p.proximo) + (p.plan ? ' (' + p.plan + ')' : '') : p.texto, tipo: p.proximo ? 'prox' : '' }]
+    .concat((p.planes || []).map(function(pl) { return { e: 'Plan ' + pl.nombre + ' · ' + cadaPlan(pl), v: pl.proximo ? 'Próximo ' + fFechaPdf(pl.proximo) + (pl.clase === 'rojo' ? ' · atrasado' : '') : 'Sin registro' }; }))
+    .concat([
+    { e: 'Manual del fabricante', v: e.manual }]), 3, y, String(e.recomendaciones || '').trim());
 
   // Bordes del recuadro de una tabla con franja de título (también si la tabla siguió en otra página)
   function cerrarRecuadro(yIni, paginaIni) {

@@ -83,7 +83,9 @@ const COLS_EQ = [
   ['registroPor', 'Registrado por', 'TEXT'],
   ['registro', 'Fecha de registro', 'DATE_TIME'],
   ['mod', 'Última modificación', 'DATE_TIME'],
-  ['modPor', 'Modificado por', 'TEXT']
+  ['modPor', 'Modificado por', 'TEXT'],
+  ['planes', 'Planes de mantenimiento', 'TEXT'],
+  ['horasDia', 'Horas de uso por día', 'DOUBLE']
 ];
 
 const COLS_MT = [
@@ -110,7 +112,8 @@ const COLS_MT = [
   ['firmaRecibe', 'Firma de quien recibe', 'CHIP'],
   ['informe', 'Informe del proveedor', 'CHIP'],
   ['registroPor', 'Registrado por', 'TEXT'],
-  ['registro', 'Fecha de registro', 'DATE_TIME']
+  ['registro', 'Fecha de registro', 'DATE_TIME'],
+  ['planes', 'Planes cubiertos', 'TEXT']
 ];
 
 const LISTAS = {
