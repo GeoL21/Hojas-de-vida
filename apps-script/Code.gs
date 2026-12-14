@@ -379,6 +379,7 @@ function doPost(e) {
         mantenimientos: leerMantenimientos(libro), minis: leerMinisEquipos(libro), hora: new Date().toISOString() });
       case 'equipo': return responder(guardarEquipo(libro, d, cfg));
       case 'mantenimiento': return responder(guardarMantenimiento(libro, d, cfg));
+      case 'borrarMantenimiento': return responder(borrarMantenimiento(libro, d));
       case 'miniaturas': return responder({ ok: true, minis: leerMiniaturas(libro, d.claves || []) });
       case 'pdf': return responder(guardarPdf(libro, d, cfg));
       default: return responder({ ok: false, error: 'Acción desconocida.' });
@@ -730,18 +731,44 @@ function guardarMantenimiento(libro, d, cfg) {
   lock.waitLock(25000);
   try {
     const h = libro.getSheetByName(H_MT);
-    if (buscarFila(h, id)) return { ok: true, repetido: true };   // ya había llegado
+    const yaEsta = buscarFila(h, id);
+    if (yaEsta && !d.editar) return { ok: true, repetido: true };   // ya había llegado
+    if (!yaEsta && d.editar) return { ok: false, error: 'Ese mantenimiento ya no está en la hoja (¿lo eliminaron?).' };
+    const antes = d.editar ? leerArchivos(libro) : {};
+    const viejos = function(campo) { return antes[id + '|' + campo] || []; };
     const base = 'MT_' + m.codigo + '_' + m.fecha;
-    const fotos = (d.fotos || []).map(function(b64, i) {
-      return guardarArchivo('FOTOS', base + '_' + (i + 1) + '.jpg', 'image/jpeg', b64);
+    // Fotos: las que se conservan (en su orden) y luego las nuevas
+    const quedan = d.editar ? (d.fotosQuedan || []).filter(function(u) { return viejos('fotos').indexOf(u) >= 0; }) : [];
+    if (d.editar) viejos('fotos').forEach(function(u) { if (quedan.indexOf(u) < 0) borrarArchivo(u); });
+    const nuevas = (d.fotos || []).map(function(b64, i) {
+      return guardarArchivo('FOTOS', base + '_' + (quedan.length + i + 1) + '_' + Date.now() + '.jpg', 'image/jpeg', b64);
     });
-    (d.minis || []).forEach(function(mini, i) { if (mini) guardarMiniatura(libro, 'MT:' + id + ':' + (i + 1), mini); });
-    const firma = d.firma ? [guardarArchivo('FIRMAS', base + '_firma_' + limpiarNombre(m.quien === 'Proveedor' ? m.nombreProv : m.tecnico) + '.png', 'image/png', d.firma)] : [];
+    const fotos = quedan.concat(nuevas);
+    const minis = (d.editar ? (d.minisQuedan || []).slice(0, quedan.length) : []).concat(d.minis || []);
+    for (let i = 1; i <= 4; i++) {
+      if (minis[i - 1]) guardarMiniatura(libro, 'MT:' + id + ':' + i, minis[i - 1]);
+      else if (d.editar) borrarMiniatura(libro, 'MT:' + id + ':' + i);
+    }
+    // Firmas: nueva reemplaza a la anterior; si no llega, se conserva
+    let firma = d.editar ? viejos('firma') : [];
+    if (d.firma) {
+      firma.forEach(borrarArchivo);
+      firma = [guardarArchivo('FIRMAS', base + '_firma_' + limpiarNombre(m.quien === 'Proveedor' ? m.nombreProv : m.tecnico) + '.png', 'image/png', d.firma)];
+    }
     if (d.firmaMini) guardarMiniatura(libro, 'FI:' + id, d.firmaMini);
-    const firmaRecibe = d.firmaRecibe ? [guardarArchivo('FIRMAS', base + '_recibe_' + limpiarNombre(m.recibe) + '.png', 'image/png', d.firmaRecibe)] : [];
+    let firmaRecibe = d.editar ? viejos('firmaRecibe') : [];
+    if (d.firmaRecibe || d.quitarFirmaRecibe) {
+      firmaRecibe.forEach(borrarArchivo);
+      firmaRecibe = d.firmaRecibe ? [guardarArchivo('FIRMAS', base + '_recibe_' + limpiarNombre(m.recibe) + '.png', 'image/png', d.firmaRecibe)] : [];
+      if (!d.firmaRecibe) borrarMiniatura(libro, 'FR:' + id);
+    }
     if (d.firmaRecibeMini) guardarMiniatura(libro, 'FR:' + id, d.firmaRecibeMini);
-    const informe = d.informe ? [guardarArchivo('INFORMES', base + '_informe_' + limpiarNombre(m.empresa) + '.' + (d.informeExt || 'pdf'),
-      d.informeTipo || 'application/pdf', d.informe)] : [];
+    let informe = d.editar ? viejos('informe') : [];
+    if (d.informe || d.quitarInforme) {
+      informe.forEach(borrarArchivo);
+      informe = d.informe ? [guardarArchivo('INFORMES', base + '_informe_' + limpiarNombre(m.empresa) + '.' + (d.informeExt || 'pdf'),
+        d.informeTipo || 'application/pdf', d.informe)] : [];
+    }
 
     const datos = {};
     COLS_MT.forEach(function(c) { datos[c[0]] = m[c[0]] === undefined ? '' : m[c[0]]; });
@@ -765,11 +792,43 @@ function guardarMantenimiento(libro, d, cfg) {
       if (r && i >= 0) he.getRange(r, i + 1).setValue(m.estadoFinal);
     }
     const calc = actualizarPreventivo(libro, m.codigo);
-    historial(libro, m.registroPor, 'Registró mantenimiento', id, m.codigo + ' · ' + m.tipo + ' · ' + m.fecha);
+    historial(libro, d.editar ? (d.editadoPor || m.registroPor) : m.registroPor, d.editar ? 'Editó mantenimiento' : 'Registró mantenimiento', id, m.codigo + ' · ' + m.tipo + ' · ' + m.fecha);
     return { ok: true, fotos: fotos, firma: firma, firmaRecibe: firmaRecibe, informe: informe, preventivo: calc };
   } finally {
     lock.releaseLock();
   }
+}
+
+
+/** Elimina un mantenimiento: su fila, sus archivos (a la papelera de Drive) y sus miniaturas. */
+function borrarMantenimiento(libro, d) {
+  const id = String(d.id || '').trim();
+  if (!id) return { ok: false, error: 'Falta el mantenimiento.' };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    const h = libro.getSheetByName(H_MT);
+    const fila = buscarFila(h, id);
+    if (!fila) return { ok: true, yaNoEstaba: true };
+    const m = leerTabla(libro, H_MT, COLS_MT).filter(function(x) { return x.id === id; })[0] || {};
+    ['fotos', 'firma', 'firmaRecibe', 'informe'].forEach(function(campo) {
+      (m[campo] || []).forEach(borrarArchivo);
+      guardarArchivos(libro, id, campo, []);
+    });
+    ['FI:' + id, 'FR:' + id, 'MT:' + id + ':1', 'MT:' + id + ':2', 'MT:' + id + ':3', 'MT:' + id + ':4'].forEach(function(k) { borrarMiniatura(libro, k); });
+    h.deleteRow(fila);
+    if (m.codigo) actualizarPreventivo(libro, m.codigo);
+    historial(libro, d.tecnico, 'Eliminó mantenimiento', id, [m.codigo, m.tipo, m.fecha].filter(Boolean).join(' · '));
+    return { ok: true };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function borrarMiniatura(libro, clave) {
+  const h = libro.getSheetByName(H_MIN);
+  const r = buscarFila(h, clave);
+  if (r) h.deleteRow(r);
 }
 
 

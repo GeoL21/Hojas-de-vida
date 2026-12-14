@@ -12,7 +12,7 @@
 
 'use strict';
 
-const VERSION_APP = '1.5.0';
+const VERSION_APP = '1.6.0';
 const PREF = 'hojas-vida:';   // prefijo propio en el almacenamiento (paso 8 de la skill)
 
 const FORMATO = { codigo: 'FMT-004', version: '1', fecha: '25/03/2012' };
@@ -279,7 +279,9 @@ function equipos() {
 }
 function equipo(id) { return equipos().filter(function(e) { return e.id === id; })[0]; }
 function mantenimientos() {
-  const lista = S.servMt.slice();
+  const borrando = {};
+  S.cola.forEach(function(op) { if (op.accion === 'borrarMant') borrando[op.idMant] = true; });
+  const lista = S.servMt.filter(function(m) { return !borrando[m.id]; });
   const ids = {};
   lista.forEach(function(m) { ids[m.id] = true; });
   S.cola.forEach(function(op) {
@@ -736,7 +738,7 @@ function filaMant(m, conEquipo) {
 function mantPorId(id) { return mantenimientos().filter(function(m) { return m.id === id; })[0]; }
 function equipoDeMant(m) { return equipos().filter(function(x) { return x.codigo === m.codigo || x.id === m.equipoId; })[0]; }
 function fotosMant(m) {
-  const n = Math.max((m.fotos || []).length, [1, 2, 3, 4].filter(function(i) { return S.minis['MT:' + m.id + ':' + i]; }).length);
+  const n = (m.fotos || []).length || [1, 2, 3, 4].filter(function(i) { return S.minis['MT:' + m.id + ':' + i]; }).length;
   const out = [];
   for (let i = 1; i <= Math.min(4, n); i++) out.push({ i: i, mini: S.minis['MT:' + m.id + ':' + i], url: (m.fotos || [])[i - 1] || '' });
   return out;
@@ -785,12 +787,17 @@ function htmlMant(id) {
   const m = mantPorId(id);
   if (!m) return cabecera('Mantenimiento', '', { volver: true }) + '<div class="vacio"><b>No se encontró el mantenimiento</b></div>';
   const e = equipoDeMant(m);
-  return cabecera(m.tipo, esc((e ? e.nombre : m.equipo || m.codigo) + ' · ' + fFecha(m.fecha)), { volver: true }) + cuerpoMant(m);
+  const der = '<button type="button" class="btn-ic" data-acc="editarMant" data-id="' + esc(m.id) + '" aria-label="Editar mantenimiento">' + ico('edit') + '</button>';
+  return cabecera(m.tipo, esc((e ? e.nombre : m.equipo || m.codigo) + ' · ' + fFecha(m.fecha)), { volver: true, derecha: der }) + cuerpoMant(m) + botonesMant(m);
 }
 function detalleMantPC(m) {
   const e = equipoDeMant(m);
   return '<div class="det-mant-cab"><button type="button" class="btn sec" data-acc="cerrarMantPC">' + ico('arrow_back') + 'Volver al equipo</button>' +
-    '<p class="det-titulo">' + esc(m.tipo) + '</p><p class="ayuda">' + esc((e ? e.nombre : m.codigo) + ' · ' + fFecha(m.fecha)) + '</p></div>' + cuerpoMant(m);
+    '<p class="det-titulo">' + esc(m.tipo) + '</p><p class="ayuda">' + esc((e ? e.nombre : m.codigo) + ' · ' + fFecha(m.fecha)) + '</p></div>' + cuerpoMant(m) + botonesMant(m);
+}
+function botonesMant(m) {
+  return '<div class="botones-mant"><button type="button" class="btn sec" data-acc="editarMant" data-id="' + esc(m.id) + '">' + ico('edit') + 'Editar</button>' +
+    '<button type="button" class="btn texto-peligro" data-acc="borrarMant" data-id="' + esc(m.id) + '">' + ico('delete') + 'Eliminar</button></div>';
 }
 /** Trae las fotos y firmas pequeñas que falten y vuelve a pintar. */
 async function cargarMinisMant(m) {
@@ -1161,6 +1168,74 @@ async function guardarEquipo() {
  * FORMULARIO: MANTENIMIENTO
  ***********************/
 
+/** Abre el formulario ya lleno para corregir un mantenimiento que ya subió. */
+function abrirEditarMant(idMant) {
+  const m = mantPorId(idMant);
+  if (!m) return;
+  if (m.pendiente || S.cola.some(function(op) { return (op.m && op.m.id === m.id) || op.idMant === m.id; })) {
+    toast(ico('cloud_off', 's') + 'Espera a que este mantenimiento suba a la hoja para editarlo'); return;
+  }
+  const e = equipoDeMant(m);
+  if (!e) { toast('No se encontró el equipo de este mantenimiento'); return; }
+  const d = {};
+  ['id', 'codigo', 'equipo', 'sede', 'fecha', 'tipo', 'descripcion', 'repuestos', 'horometro', 'estadoFinal', 'quien', 'tecnico', 'empresa',
+    'nombreProv', 'orden', 'recibe', 'componentes', 'lecturas', 'planes', 'registroPor', 'registro'].forEach(function(k) { d[k] = m[k] == null ? '' : m[k]; });
+  d.equipoId = e.id;
+  const lect = {};
+  String(m.lecturas || '').split(' · ').forEach(function(x) { const i = x.lastIndexOf(': '); if (i > 0) lect[x.slice(0, i)] = x.slice(i + 2); });
+  S.form = {
+    tipo: 'mant', editando: true, equipoId: e.id, fotos: [], informe: null, firmas: {}, sucio: false, d: d, lect: lect,
+    fotosQuedan: fotosMant(m).map(function(f) { return { url: f.url, mini: f.mini }; }).filter(function(f) { return f.url; }),
+    firmaGuardada: { firma: !!(m.firma && m.firma.length), firmaRecibe: !!(m.firmaRecibe && m.firmaRecibe.length) },
+    informeActual: (m.informe || [])[0] || ''
+  };
+  abrir({ tipo: 'formMant' });
+}
+
+/** Pide confirmar dos veces antes de eliminar un mantenimiento. */
+function confirmarBorrarMant(idMant) {
+  const m = mantPorId(idMant);
+  if (!m) return;
+  if (m.pendiente || S.cola.some(function(op) { return op.m && op.m.id === m.id; })) {
+    toast(ico('cloud_off', 's') + 'Espera a que este mantenimiento suba a la hoja para eliminarlo'); return;
+  }
+  const e = equipoDeMant(m);
+  const v = document.createElement('div');
+  v.className = 'emergencia';
+  v.setAttribute('role', 'alertdialog');
+  v.setAttribute('aria-label', 'Eliminar mantenimiento');
+  v.innerHTML = '<div class="emergencia-caja">' + ico('warning', 'l', true) +
+    '<h2>¿Eliminar este mantenimiento?</h2><p>' + esc(m.tipo + ' · ' + (e ? e.nombre : m.codigo) + ' · ' + fFecha(m.fecha)) + '</p>' +
+    '<p class="ayuda">Se borra de la hoja y sus fotos, firmas e informe van a la papelera de Drive. No se puede deshacer desde la app.</p>' +
+    '<button type="button" class="btn peligro" data-v="borrar">' + ico('delete') + 'Eliminar</button>' +
+    '<button type="button" class="btn sec" data-v="cancelar">Cancelar</button></div>';
+  let armado = false, reloj = null;
+  const cerrar = function() { clearTimeout(reloj); v.remove(); };
+  v.addEventListener('click', async function(ev) {
+    const b = ev.target.closest('[data-v]');
+    if (!b) { if (ev.target === v) cerrar(); return; }
+    if (b.dataset.v === 'cancelar') { cerrar(); return; }
+    if (!armado) {
+      armado = true;
+      b.classList.add('armado');
+      b.innerHTML = ico('delete') + 'Toca otra vez para eliminar';
+      reloj = setTimeout(function() { armado = false; b.classList.remove('armado'); b.innerHTML = ico('delete') + 'Eliminar'; }, 5000);
+      return;
+    }
+    cerrar();
+    await encolar({ accion: 'borrarMant', idMant: m.id, codigo: m.codigo, tecnico: S.tecnico });
+    S.servMt = S.servMt.filter(function(x) { return x.id !== m.id; });
+    await guardarDato('servMt', S.servMt);
+    if (S.selMantPC === m.id) S.selMantPC = '';
+    toast(ico('delete', 's') + 'Mantenimiento eliminado');
+    const tope = S.pila[S.pila.length - 1];
+    if (tope && (tope.tipo === 'mant' || tope.tipo === 'formMant')) { S.form = null; volver(); } else pintar(false);
+    sincronizar();
+  });
+  document.body.appendChild(v);
+  const bb = v.querySelector('[data-v="cancelar"]'); if (bb) bb.focus();
+}
+
 function abrirFormMant(idEquipo) {
   const e = equipo(idEquipo);
   if (!e) return;
@@ -1182,16 +1257,18 @@ function faltaMant(F) {
   if (!d.estadoFinal) f.push(['cómo quedó el equipo', '#c-estadoFinal']);
   if (d.tipo === 'Preventivo' && leerPlanes((equipo(F.equipoId) || {}).planes).length && !planesDeMant(d).length) f.push(['qué planes cubre el preventivo', '#c-planes']);
   if (!d.quien) f.push(['quién hizo el mantenimiento', '#c-quien']);
+  // Al corregir uno viejo no se exigen firmas ni datos del proveedor que quizá nunca se tomaron
+  if (F.editando) return f;
   if (d.quien === 'Técnico de la clínica') {
     if (!d.tecnico) f.push(['el técnico', '#c-tecnico']);
-    if (!F.firmas.firma) f.push(['la firma del técnico', '#c-firma']);
+    if (!F.firmas.firma && !(F.firmaGuardada && F.firmaGuardada.firma)) f.push(['la firma del técnico', '#c-firma']);
   }
   if (d.quien === 'Proveedor') {
     if (!d.empresa) f.push(['la empresa proveedora', '#c-empresa']);
     if (!String(d.nombreProv).trim()) f.push(['el nombre de quien lo hizo', '#c-nombreProv']);
-    if (!F.firmas.firma) f.push(['la firma del proveedor', '#c-firma']);
+    if (!F.firmas.firma && !(F.firmaGuardada && F.firmaGuardada.firma)) f.push(['la firma del proveedor', '#c-firma']);
     if (!d.recibe) f.push(['quién recibe a satisfacción', '#c-recibe']);
-    if (!F.firmas.firmaRecibe) f.push(['la firma de quien recibe', '#c-firmaRecibe']);
+    if (!F.firmas.firmaRecibe && !(F.firmaGuardada && F.firmaGuardada.firmaRecibe)) f.push(['la firma de quien recibe', '#c-firmaRecibe']);
   }
   return f;
 }
@@ -1211,7 +1288,15 @@ function htmlFormMant() {
   const F = S.form, d = F.d;
   const e = equipo(F.equipoId) || {};
   const tecs = tecnicosDe(d.sede).length ? tecnicosDe(d.sede) : [S.tecnico];
-  let h = cabecera('Mantenimiento', esc(e.nombre || '') + ' · ' + esc(e.codigo || '') + ' · <span data-reloj>' + hora() + '</span>', { volver: true });
+  const firmaCampo = function(campo, guia) {
+    if (F.firmaGuardada && F.firmaGuardada[campo]) {
+      const mini = S.minis[(campo === 'firma' ? 'FI:' : 'FR:') + d.id];
+      return '<div class="firma-guardada">' + (imgSegura(mini) ? '<img src="' + mini + '" alt="Firma guardada">' : '<span class="ayuda">Firma guardada</span>') +
+        '<button type="button" class="pastilla" data-acc="refirmar" data-f="' + campo + '">' + ico('draw', 's') + 'Volver a firmar</button></div>';
+    }
+    return htmlFirma(campo, guia);
+  };
+  let h = cabecera(F.editando ? 'Editar mantenimiento' : 'Mantenimiento', esc(e.nombre || '') + ' · ' + esc(e.codigo || '') + ' · <span data-reloj>' + hora() + '</span>', { volver: true });
   h += '<div class="form-pc">';
   const okLo = d.tipo && d.fecha && String(d.descripcion).trim() && d.estadoFinal;
   h += '<div><h2 class="secc">Lo que se hizo ' + listo(!!okLo) + '</h2><div class="tarjeta">' +
@@ -1243,33 +1328,38 @@ function htmlFormMant() {
   }
   // Quién lo hizo
   let okQ = false;
-  if (d.quien === 'Técnico de la clínica') okQ = !!(d.tecnico && F.firmas.firma);
-  if (d.quien === 'Proveedor') okQ = !!(d.empresa && String(d.nombreProv).trim() && F.firmas.firma && d.recibe && F.firmas.firmaRecibe);
+  const tieneF = function(c) { return !!(F.firmas[c] || (F.firmaGuardada && F.firmaGuardada[c])); };
+  if (d.quien === 'Técnico de la clínica') okQ = !!(d.tecnico && tieneF('firma'));
+  if (d.quien === 'Proveedor') okQ = !!(d.empresa && String(d.nombreProv).trim() && tieneF('firma') && d.recibe && tieneF('firmaRecibe'));
   h += '<div><h2 class="secc">Realizado por ' + listo(okQ) + '</h2><div class="tarjeta">' +
     '<div class="campo" id="c-quien">' + fichas('quien', ['Técnico de la clínica', 'Proveedor'], d.quien) + '</div>';
   if (d.quien === 'Técnico de la clínica') {
     h += '<div class="campo" id="c-tecnico"><span class="etq">Técnico <em>puedes elegir 1 o 2</em></span>' + fichasVarias('tecnico', tecs.map(nombreBonito), listaTec(d.tecnico).map(nombreBonito)) + '</div>' +
-      '<div class="campo" id="c-firma"><span class="etq">Firma del técnico</span>' + htmlFirma('firma', 'Firma de ' + nombreBonito(listaTec(d.tecnico)[0] || '')) + '</div>';
+      '<div class="campo" id="c-firma"><span class="etq">Firma del técnico</span>' + firmaCampo('firma', 'Firma de ' + nombreBonito(listaTec(d.tecnico)[0] || '')) + '</div>';
   } else if (d.quien === 'Proveedor') {
     h += '<div class="campo" id="c-empresa"><span class="etq">Empresa</span>' + selector('empresa', S.cfg.empresas, d.empresa, 'Agregar empresa') + '</div>' +
       campoTexto('nombreProv', 'Nombre de quien lo hizo', d.nombreProv, { ph: 'Carlos Pérez' }) +
       campoTexto('orden', 'N.º de orden o informe del proveedor', d.orden, { nota: 'opcional', ph: 'OT-4521' }) +
-      '<div class="campo" id="c-firma"><span class="etq">Firma del proveedor</span>' + htmlFirma('firma', 'Firma de ' + (d.nombreProv || 'quien hizo el trabajo')) + '</div>' +
+      '<div class="campo" id="c-firma"><span class="etq">Firma del proveedor</span>' + firmaCampo('firma', 'Firma de ' + (d.nombreProv || 'quien hizo el trabajo')) + '</div>' +
       '<div class="campo" id="c-recibe"><span class="etq">Recibe a satisfacción (técnico de la clínica)</span>' + fichas('recibe', tecs.map(nombreBonito), nombreBonito(d.recibe)) + '</div>' +
-      '<div class="campo" id="c-firmaRecibe"><span class="etq">Firma de quien recibe</span>' + htmlFirma('firmaRecibe', 'Firma de ' + nombreBonito(d.recibe)) + '</div>' +
+      '<div class="campo" id="c-firmaRecibe"><span class="etq">Firma de quien recibe</span>' + firmaCampo('firmaRecibe', 'Firma de ' + nombreBonito(d.recibe)) + '</div>' +
       '<div class="campo" id="c-informe"><span class="etq">Informe del proveedor<em>opcional · PDF o foto</em></span>' +
       (F.informe ? '<div class="archivo">' + ico('description') + '<span class="txt">' + esc(F.informe.nombre) + '</span><button type="button" class="pastilla" data-acc="quitarInforme">Quitar</button></div>'
+        : F.informeActual ? '<div class="archivo">' + ico('description') + '<span class="txt">Informe actual</span><button type="button" class="pastilla" data-acc="cambiarInforme">Cambiar</button><button type="button" class="pastilla" data-acc="quitarInformeActual">Quitar</button></div>'
         : '<button type="button" class="btn sec" data-acc="informe">' + ico('upload_file') + 'Adjuntar informe</button>') +
       '<input type="file" id="archInforme" accept="application/pdf,image/*" class="oculto"></div>';
   }
   h += '</div></div>';
   // Fotos
+  const quedan = F.fotosQuedan || [];
   h += '<div class="ancho"><h2 class="secc">Fotos <small>opcional · hasta 4</small></h2><div class="fotos-mt">' +
+    quedan.map(function(f, i) { return '<span class="f">' + (imgSegura(f.mini) ? '<img src="' + f.mini + '" alt="Foto guardada ' + (i + 1) + '">' : ico('photo_camera')) + '<button type="button" class="x" data-acc="quitarFotoGuardada" data-i="' + i + '" aria-label="Quitar foto guardada">' + ico('close', 's') + '</button></span>'; }).join('') +
     F.fotos.map(function(f, i) { return '<span class="f"><img src="' + f.url + '" alt="Foto ' + (i + 1) + '"><button type="button" class="x" data-acc="quitarFoto" data-i="' + i + '" aria-label="Quitar foto">' + ico('close', 's') + '</button></span>'; }).join('') +
-    (F.fotos.length < 4 ? '<button type="button" class="f" data-acc="fotoMt" aria-label="Agregar foto">' + ico('add_a_photo') + '</button>' : '') +
+    (F.fotos.length + quedan.length < 4 ? '<button type="button" class="f" data-acc="fotoMt" aria-label="Agregar foto">' + ico('add_a_photo') + '</button>' : '') +
     '</div><input type="file" id="archFotoMt" accept="image/*" multiple class="oculto"></div>';
   h += '</div>';
-  h += '<div class="accion-fija"><button type="button" class="btn" data-acc="guardarMant">' + ico('check') + 'Guardar mantenimiento</button></div>';
+  if (F.editando) h += '<div class="borrar-mant"><button type="button" class="btn texto-peligro" data-acc="borrarMant" data-id="' + esc(d.id) + '">' + ico('delete') + 'Eliminar mantenimiento</button></div>';
+  h += '<div class="accion-fija"><button type="button" class="btn" data-acc="guardarMant">' + ico('check') + (F.editando ? 'Guardar cambios' : 'Guardar mantenimiento') + '</button></div>';
   return h;
 }
 
@@ -1287,15 +1377,26 @@ async function guardarMant() {
   const lec = F.lect || {};
   d.lecturas = (F.lectOrden || Object.keys(lec)).filter(function(k) { return String(lec[k] == null ? '' : lec[k]).trim() !== ''; })
     .map(function(k) { return k + ': ' + String(lec[k]).trim().replace(/·/g, ''); }).join(' · ');
-  d.registroPor = S.tecnico;
-  d.registro = new Date().toISOString();
+  if (!F.editando) { d.registroPor = S.tecnico; d.registro = new Date().toISOString(); }
   const op = { accion: 'mant', m: JSON.parse(JSON.stringify(d)), fotoClaves: [], firma: F.firmas.firma || null, firmaRecibe: d.quien === 'Proveedor' ? (F.firmas.firmaRecibe || null) : null };
+  const quedan = F.fotosQuedan || [];
+  if (F.editando) {
+    op.editar = true;
+    op.editadoPor = S.tecnico;
+    op.fotosQuedan = quedan.map(function(f) { return f.url; });
+    op.minisQuedan = quedan.map(function(f) { return f.mini || ''; });
+    op.quitarInforme = !F.informeActual && !F.informe || d.quien !== 'Proveedor';
+    op.quitarFirmaRecibe = d.quien !== 'Proveedor';
+  }
+  for (let i = 1; i <= 4; i++) { delete S.minis['MT:' + d.id + ':' + i]; }
+  quedan.forEach(function(f, i) { if (f.mini) S.minis['MT:' + d.id + ':' + (i + 1)] = f.mini; });
   for (let i = 0; i < F.fotos.length; i++) {
     const k = 'fotomt:' + d.id + ':' + i;
     await guardarDato(k, F.fotos[i].blob);
     op.fotoClaves.push(k);
-    S.minis['MT:' + d.id + ':' + (i + 1)] = F.fotos[i].mini;
-    await guardarDato('mini:MT:' + d.id + ':' + (i + 1), F.fotos[i].mini);
+    const n = quedan.length + i + 1;
+    S.minis['MT:' + d.id + ':' + n] = F.fotos[i].mini;
+    await guardarDato('mini:MT:' + d.id + ':' + n, F.fotos[i].mini);
   }
   if (op.firma) { S.minis['FI:' + d.id] = op.firma.mini; await guardarDato('mini:FI:' + d.id, op.firma.mini); }
   if (op.firmaRecibe) { S.minis['FR:' + d.id] = op.firmaRecibe.mini; await guardarDato('mini:FR:' + d.id, op.firmaRecibe.mini); }
@@ -1308,7 +1409,12 @@ async function guardarMant() {
   await encolar(op);
   F.sucio = false;
   sonarListo();
-  toast(ico('check', 's') + 'Mantenimiento guardado' + (navigator.onLine ? '' : ' en el teléfono'));
+  if (F.editando) {
+    // Se ve el cambio al instante; la hoja lo confirma al sincronizar
+    const i = S.servMt.findIndex(function(x) { return x.id === d.id; });
+    if (i >= 0) S.servMt[i] = Object.assign({}, S.servMt[i], d, { pendiente: true, fotos: quedan.map(function(f) { return f.url; }).concat(F.fotos.map(function() { return ''; })) });
+  }
+  toast(ico('check', 's') + (F.editando ? 'Cambios guardados' : 'Mantenimiento guardado') + (navigator.onLine ? '' : ' en el teléfono'));
   S.form = null;
   volver();
   sincronizar();
@@ -1524,7 +1630,7 @@ function enlazar() {
     }
     if (t.id === 'archFotoMt' && t.files.length) {
       // Cámara o galería; de la galería se pueden elegir varias (máximo 4 en total)
-      const lista = Array.prototype.slice.call(t.files, 0, Math.max(0, 4 - S.form.fotos.length));
+      const lista = Array.prototype.slice.call(t.files, 0, Math.max(0, 4 - S.form.fotos.length - (S.form.fotosQuedan || []).length));
       try {
         for (const a of lista) S.form.fotos.push(await procesarFoto(a, 360, 0.6));
         S.form.sucio = true;
@@ -1590,6 +1696,12 @@ function accion(a, b) {
       cargarMinisMant(m);
       break;
     }
+    case 'editarMant': abrirEditarMant(b.dataset.id); break;
+    case 'borrarMant': confirmarBorrarMant(b.dataset.id); break;
+    case 'refirmar': F.firmaGuardada[b.dataset.f] = false; F.sucio = true; pintarForm(); break;
+    case 'quitarFotoGuardada': F.fotosQuedan.splice(Number(b.dataset.i), 1); F.sucio = true; pintarForm(); break;
+    case 'quitarInformeActual': F.informeActual = ''; F.sucio = true; pintarForm(); break;
+    case 'cambiarInforme': $('#archInforme').click(); break;
     case 'cerrarMantPC': S.selMantPC = ''; pintar(false); window.scrollTo(0, 0); break;
     case 'verFotoMt': abrirVisor(b.dataset.id, Number(b.dataset.i)); break;
     case 'nuevoEquipo': case 'nuevoEquipoPC': abrirFormEquipo(); break;
@@ -1790,6 +1902,10 @@ async function enviar(op) {
     const m = Object.assign({}, op.m);
     if (e) { m.codigo = e.codigo; m.equipo = e.nombre; m.sede = e.sede; }
     const extra = { m: m, fotos: [], minis: [] };
+    if (op.editar) {
+      extra.editar = true; extra.editadoPor = op.editadoPor; extra.fotosQuedan = op.fotosQuedan || []; extra.minisQuedan = op.minisQuedan || [];
+      extra.quitarInforme = !!op.quitarInforme; extra.quitarFirmaRecibe = !!op.quitarFirmaRecibe;
+    }
     for (let i = 0; i < op.fotoClaves.length; i++) {
       const blob = await leerDato(op.fotoClaves[i]);
       if (blob) { extra.fotos.push(await blobABase64(blob)); extra.minis.push(S.minis['MT:' + m.id + ':' + (i + 1)] || ''); }
@@ -1802,6 +1918,7 @@ async function enviar(op) {
     }
     return llamar('mantenimiento', extra, 180000);
   }
+  if (op.accion === 'borrarMant') return llamar('borrarMantenimiento', { id: op.idMant, tecnico: op.tecnico }, 60000);
   if (op.accion === 'pdf') {
     const blob = await leerDato('pdf:' + op.uid);
     if (!blob) return { ok: true };
@@ -1835,7 +1952,10 @@ async function sincronizar() {
         for (const k of op.fotoClaves) await borrarDato(k);
         await borrarDato(op.informeClave);
         const e = equipo(op.m.equipoId);
-        S.servMt.push(Object.assign({}, op.m, { codigo: e ? e.codigo : op.m.codigo }));
+        const nuevo = Object.assign({}, op.m, { codigo: e ? e.codigo : op.m.codigo });
+        ['fotos', 'firma', 'firmaRecibe', 'informe'].forEach(function(k) { if (res && Array.isArray(res[k])) nuevo[k] = res[k]; });
+        const j = S.servMt.findIndex(function(x) { return x.id === nuevo.id; });
+        if (j >= 0) S.servMt[j] = nuevo; else S.servMt.push(nuevo);
       }
       if (op.accion === 'pdf') {
         await borrarDato('pdf:' + op.uid);
