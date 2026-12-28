@@ -11,7 +11,7 @@ PWA en español para las hojas de vida de los equipos del Departamento de Gases 
 ## Reglas que no se rompen
 
 1. **Bosquejo antes de cambiar la interfaz** y esperar aprobación de Jorge. Arreglos de fallas sí se hacen directo.
-2. **PixelUI** (skill `nueva-pwa`, paso 5): fondo `#FFFBFA`, filas `#F5EEEF`, principal `#84303F`, contenedor `#FFCCD4`; letra Google Sans Flex con grosores 560/660/760/860; filas por estado (ámbar `#FFF3DC`, rojo que late `#FCE4E1→#F6C6C0`); chip «Listo» con sello `verified`; aviso «Falta: … · Ir»; horas «a. m./p. m.».
+2. **PixelUI** (skill `nueva-pwa`, paso 5) con la **paleta Marfil** (19 dic 2026): fondo `#FCFAF9`, filas `#F6F2F1`, principal `#84303F`, contenedor `#F1E1E3`; letra Google Sans Flex con grosores 580/680/780/880 (+20 sobre PixelUI); filas por estado (ámbar `#FFF3DC`, rojo que late `#FCE4E1→#F6C6C0`); chip «Listo» con sello `verified`; aviso «Falta: … · Ir»; horas «a. m./p. m.».
 3. **Cada cambio de archivos de la app sube `VERSION` en `sw.js`** (`hojas-vida-vN`). Si no, los teléfonos no ven el cambio.
 4. Almacenamiento del teléfono con prefijo propio: localStorage `hojas-vida:`, IndexedDB `hojas-vida`, cachés `hojas-vida-…`. Nunca tocar claves de otras apps del portal.
 5. **Apps Script escribe por nombre de encabezado** (`COLS_EQ`, `COLS_MT`). Las claves internas no cambian; para renombrar un encabezado se usa `RENOMBRES`. Las pestañas Equipos y Mantenimientos son **tablas** (las crea `configurar`); archivos de Drive como **chips**.

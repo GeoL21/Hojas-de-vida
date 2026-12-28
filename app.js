@@ -12,7 +12,7 @@
 
 'use strict';
 
-const VERSION_APP = '1.6.1';
+const VERSION_APP = '1.6.2';
 const PREF = 'hojas-vida:';   // prefijo propio en el almacenamiento (paso 8 de la skill)
 
 const FORMATO = { codigo: 'FMT-004', version: '1', fecha: '25/03/2012' };
@@ -1007,7 +1007,7 @@ function filaComp(c, i, e, editable) {
   const horas = c.horas ? horasComp(e, c.codigo) : '';
   const sub = [[c.marca, c.modelo].filter(Boolean).join(' '), c.serie ? 'Serie ' + c.serie : '', c.horas ? (horas !== '' ? num(horas) + ' h' : 'lleva horas') : '', c.nota].filter(Boolean).join(' · ');
   const tag = editable ? 'button type="button" data-acc="compAbrir" data-i="' + i + '"' : 'div';
-  return '<' + tag + ' class="fila"><span class="mini" style="font-weight:760;font-size:12px">' + esc((c.codigo || '').split('-').pop() || '·') + '</span>' +
+  return '<' + tag + ' class="fila"><span class="mini" style="font-weight:780;font-size:12px">' + esc((c.codigo || '').split('-').pop() || '·') + '</span>' +
     '<span class="txt"><span class="t">' + esc(c.nombre) + '</span>' + (sub ? '<span class="st">' + esc(sub) + '</span>' : '') +
     (c.estado && c.estado !== 'Funcionando' ? chipEstado(c.estado) : '') + '</span>' + (editable ? ico('edit', 's') : '') + '</' + (editable ? 'button' : 'div') + '>';
 }
@@ -1016,7 +1016,7 @@ function editorComp(c, i) {
     return '<div class="campo" style="margin-top:10px"><label class="etq">' + esc(etq) + '</label><input class="entrada" data-c="' + campo + '" data-i="' + i + '" value="' + esc(c[campo] || '') + '" placeholder="' + esc(ph || '') + '" autocomplete="off"></div>';
   };
   return '<div class="fila" style="flex-direction:column;align-items:stretch;padding:14px 16px" id="c-comp-' + i + '">' +
-    '<div style="display:flex;align-items:center;gap:8px"><b style="flex:1;font-size:17px;font-weight:660">' + esc(c.nombre || 'Componente nuevo') + '</b>' +
+    '<div style="display:flex;align-items:center;gap:8px"><b style="flex:1;font-size:17px;font-weight:680">' + esc(c.nombre || 'Componente nuevo') + '</b>' +
     '<button type="button" class="pastilla" data-acc="compListo">' + ico('check', 's') + 'Listo</button></div>' +
     ent('nombre', 'Nombre', 'Compresor scroll 1') +
     '<div class="dos-col">' + ent('codigo', 'Código', 'SAM-C1') + ent('serie', 'Serie', '') + '</div>' +
@@ -1047,7 +1047,7 @@ function editorPlanes(F) {
   return '<div class="campo" id="c-planes"><span class="etq">Planes del preventivo<em>opcional · cada uno avisa por separado</em></span>' +
     (F.planes.length ? '<div class="grupo">' + F.planes.map(function(pl, i) {
       return '<div class="fila" style="flex-direction:column;align-items:stretch;padding:10px 16px 14px">' +
-        '<div style="display:flex;align-items:center;gap:8px"><b style="flex:1;font-size:16px;font-weight:660">' + esc(pl.nombre || 'Plan nuevo') + '</b>' +
+        '<div style="display:flex;align-items:center;gap:8px"><b style="flex:1;font-size:16px;font-weight:680">' + esc(pl.nombre || 'Plan nuevo') + '</b>' +
         '<button type="button" class="pastilla" data-acc="planQuitar" data-i="' + i + '">' + ico('close', 's') + 'Quitar</button></div>' +
         ent(pl, i, 'nombre', 'Nombre', 'Intermedio') +
         '<div class="dos-col">' + ent(pl, i, 'horas', 'Cada (horas)', '3000', 'decimal') + ent(pl, i, 'meses', 'o cada (meses)', '12', 'numeric') + '</div>' +
