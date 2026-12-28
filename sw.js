@@ -7,11 +7,11 @@
  *****************************************************************/
 
 const NOMBRE = 'hojas-vida';
-const VERSION = NOMBRE + '-v27';
+const VERSION = NOMBRE + '-v28';
 
 const ARCHIVOS = [
   './', 'index.html', 'app.js', 'iconos.js', 'config.js', 'manifest.webmanifest', 'logo.jpg', 'logo-pdf.png',
-  'icon-192.png?v=20261119', 'icon-512.png?v=20261119', 'icon-maskable-512.png?v=20261119',
+  'icon-192.png?v=20261228', 'icon-512.png?v=20261228', 'icon-maskable-512.png?v=20261228',
   'lib/jspdf.umd.min.js', 'lib/jspdf.plugin.autotable.min.js'
 ];
 
